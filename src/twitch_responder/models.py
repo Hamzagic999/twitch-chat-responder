@@ -24,6 +24,17 @@ class NtfySettings:
 
 
 @dataclass(frozen=True)
+class TelegramSettings:
+    """Configuration for instant phone push notifications via a Telegram Bot."""
+
+    enabled: bool = False
+    bot_token: str = ""
+    chat_id: str = ""
+    notify_on_dry_run: bool = True
+    disable_notification: bool = False
+
+
+@dataclass(frozen=True)
 class RuleConfig:
     """A single trigger-and-reply rule."""
 
@@ -68,6 +79,7 @@ class BotSettings:
     dry_run: bool = False
     health_port: int = 8080
     ntfy: NtfySettings = field(default_factory=NtfySettings)
+    telegram: TelegramSettings = field(default_factory=TelegramSettings)
 
 
 @dataclass(frozen=True)

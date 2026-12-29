@@ -9,9 +9,18 @@ import time
 from collections import deque
 from typing import Any, Callable, Optional
 
-from .models import AppConfig, ChatMessage, MatchedReply, NtfySettings, StreamInfo, TwitchUser
+from .models import (
+    AppConfig,
+    ChatMessage,
+    MatchedReply,
+    NtfySettings,
+    StreamInfo,
+    TelegramSettings,
+    TwitchUser,
+)
 from .ntfy import NtfyNotifier
 from .rules import RuleEngine
+from .telegram import TelegramNotifier
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +36,7 @@ class BotOrchestrator:
         bot_user: TwitchUser,
         *,
         notifier: Optional[NtfyNotifier] = None,
+        telegram_notifier: Optional[TelegramNotifier] = None,
         rule_engine: Optional[RuleEngine] = None,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
@@ -38,6 +48,7 @@ class BotOrchestrator:
         self._eventsub = eventsub
         self._bot_user = bot_user
         self._notifier = notifier
+        self._telegram = telegram_notifier
         self._rules = rule_engine or RuleEngine(
             config=config,
             bot_login=bot_user.login,
@@ -327,7 +338,8 @@ class BotOrchestrator:
             message.text,
         )
 
-        # Fire instant phone push notification via ntfy without waiting for reply delay.
+        # Fire instant phone push notifications (Telegram / ntfy) without waiting for reply delay.
+        self._dispatch_telegram(matched, message.text)
         self._dispatch_ntfy(matched, message.text)
 
         # Optional human-like delay before replying.
@@ -398,6 +410,56 @@ class BotOrchestrator:
                     f"Failed to send reply ({matched.rule_name}): {exc}",
                     channel=matched.channel_login,
                 )
+
+    def _dispatch_telegram(self, matched: MatchedReply, trigger_text: str) -> None:
+        if self._telegram is None:
+            return
+        tg_cfg = self._config.bot.telegram
+        if not tg_cfg.enabled or not matched.notify:
+            return
+        if self._config.bot.dry_run and not tg_cfg.notify_on_dry_run:
+            return
+
+        async def _send() -> None:
+            try:
+                sent = await self._telegram.notify_activation(
+                    tg_cfg,
+                    matched,
+                    trigger_text,
+                    dry_run=self._config.bot.dry_run,
+                )
+                if sent:
+                    self._record_event(
+                        "telegram",
+                        f"Pinged phone via Telegram ({matched.rule_name})",
+                        channel=matched.channel_login,
+                    )
+            except Exception as exc:
+                logger.warning("Failed to send Telegram notification: %s", exc)
+                self._record_event(
+                    "warning",
+                    f"Telegram notification failed: {exc}",
+                    channel=matched.channel_login,
+                )
+
+        task = asyncio.create_task(_send(), name=f"tg-{matched.channel_login}")
+        self._pending_reply_tasks.add(task)
+        task.add_done_callback(self._pending_reply_tasks.discard)
+
+    async def send_test_telegram(self, settings: Optional[TelegramSettings] = None) -> None:
+        """Send a test Telegram message using supplied or active settings."""
+        if self._telegram is None:
+            raise RuntimeError("Telegram notifier is not configured.")
+        target = settings or self._config.bot.telegram
+        await self._telegram.send_test(target, bot_login=self._bot_user.login)
+        self._record_event("telegram", "Sent test push notification to Telegram.")
+
+    async def detect_telegram_chat_id(self, bot_token: str = "") -> dict[str, str]:
+        """Auto-detect the user's Telegram chat_id from recent bot messages."""
+        if self._telegram is None:
+            raise RuntimeError("Telegram notifier is not configured.")
+        effective_token = bot_token.strip() or self._config.bot.telegram.bot_token
+        return await self._telegram.detect_chat_id(effective_token)
 
     def _dispatch_ntfy(self, matched: MatchedReply, trigger_text: str) -> None:
         if self._notifier is None:

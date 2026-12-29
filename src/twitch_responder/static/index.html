@@ -469,7 +469,7 @@
     }
     .tag.live { background: var(--live-soft); color: #ff7a87; }
     .tag.reply { background: var(--ok-soft); color: #6ee7b7; }
-    .tag.ntfy { background: var(--accent-soft); color: #d8b4fe; }
+    .tag.ntfy, .tag.telegram { background: var(--accent-soft); color: #d8b4fe; }
     .tag.dry_run { background: var(--warn-soft); color: #fcd34d; }
     .tag.error, .tag.warning { background: rgba(239,68,68,0.18); color: #fca5a5; }
     .tag.config, .tag.info, .tag.offline { background: var(--surface-2); color: var(--muted); }
@@ -928,7 +928,7 @@
                 </label>
                 <label class="checkbox-row">
                   <input type="checkbox" data-field="notify" ${rule.notify !== false ? "checked" : ""} />
-                  <span>Ping phone via ntfy</span>
+                  <span>Ping phone (Telegram)</span>
                 </label>
               </div>
               <div>
@@ -951,10 +951,10 @@
 
       if (sel.type === "settings") {
         const b = state.config.bot;
-        if (!b.ntfy) {
-          b.ntfy = { enabled: false, server_url: "https://ntfy.sh", topic: "", token: "", priority: "high", tags: "bell,twitch", notify_on_dry_run: true };
+        if (!b.telegram) {
+          b.telegram = { enabled: false, bot_token: "", chat_id: "", notify_on_dry_run: true, disable_notification: false };
         }
-        const n = b.ntfy;
+        const tg = b.telegram;
         panel.innerHTML = `
           <div class="panel-title"><span>Bot Settings</span></div>
           <div class="field">
@@ -987,44 +987,43 @@
           </div>
 
           <div class="divider"></div>
-          <div class="panel-title"><span>Phone Notifications (ntfy)</span></div>
+          <div class="panel-title"><span>Phone Notifications (Telegram Bot)</span></div>
+          <div class="hint" style="margin-bottom:12px;">
+            1. In Telegram, message <strong>@BotFather</strong> → send <code>/newbot</code> → copy the Bot Token below.<br/>
+            2. Open your new bot in Telegram and tap <strong>Start</strong> (or send "hi").<br/>
+            3. Click <strong>Auto-Detect Chat ID</strong>, then <strong>Send Test Notification</strong>.
+          </div>
           <div class="field">
             <label class="checkbox-row">
-              <input id="setNtfyEnabled" type="checkbox" ${n.enabled ? "checked" : ""} />
-              <span><strong>Instantly ping my phone via ntfy</strong> whenever a rule activates</span>
+              <input id="setTgEnabled" type="checkbox" ${tg.enabled ? "checked" : ""} />
+              <span><strong>Instantly ping my phone via Telegram</strong> whenever a rule activates</span>
             </label>
           </div>
           <div class="grid-2">
             <div class="field">
-              <label class="field-label">ntfy Topic Name</label>
-              <input id="setNtfyTopic" type="text" value="${esc(n.topic)}" placeholder="e.g. my-secret-twitch-alerts-9482" />
-              <div class="hint">Install the free <strong>ntfy</strong> app (iOS/Android) and subscribe to this unique topic name (or set <code>NTFY_TOPIC</code> in Render).</div>
+              <label class="field-label">Telegram Bot Token</label>
+              <input id="setTgToken" type="password" value="${esc(tg.bot_token || "")}" placeholder="123456789:ABCdef... (or set TELEGRAM_BOT_TOKEN env var)" />
             </div>
             <div class="field">
-              <label class="field-label">Priority</label>
-              <select id="setNtfyPriority">
-                <option value="urgent" ${n.priority === "urgent" ? "selected" : ""}>Urgent (max sound &amp; vibration)</option>
-                <option value="high" ${n.priority === "high" ? "selected" : ""}>High (default — loud ping)</option>
-                <option value="default" ${n.priority === "default" ? "selected" : ""}>Default</option>
-                <option value="low" ${n.priority === "low" ? "selected" : ""}>Low</option>
-                <option value="min" ${n.priority === "min" ? "selected" : ""}>Min (silent)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label class="field-label">ntfy Server URL</label>
-              <input id="setNtfyServer" type="text" value="${esc(n.server_url || "https://ntfy.sh")}" placeholder="https://ntfy.sh" />
-            </div>
-            <div class="field">
-              <label class="field-label">Access Token (optional — for private topics)</label>
-              <input id="setNtfyToken" type="password" value="${esc(n.token || "")}" placeholder="Leave blank or set NTFY_TOKEN env var" />
+              <label class="field-label">Your Chat ID</label>
+              <div style="display:flex;gap:6px;">
+                <input id="setTgChatId" type="text" value="${esc(tg.chat_id || "")}" placeholder="Click Auto-Detect →" />
+                <button id="detectTgChatBtn" type="button" class="btn btn-sm" style="white-space:nowrap;">Auto-Detect</button>
+              </div>
             </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px;">
-            <label class="checkbox-row">
-              <input id="setNtfyDryRun" type="checkbox" ${n.notify_on_dry_run !== false ? "checked" : ""} />
-              <span>Also ping during Dry Run Mode</span>
-            </label>
-            <button id="testNtfyBtn" type="button" class="btn btn-primary btn-sm">Send Test Notification</button>
+            <div style="display:flex;gap:16px;flex-wrap:wrap;">
+              <label class="checkbox-row">
+                <input id="setTgDryRun" type="checkbox" ${tg.notify_on_dry_run !== false ? "checked" : ""} />
+                <span>Also ping during Dry Run Mode</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="setTgSilent" type="checkbox" ${tg.disable_notification ? "checked" : ""} />
+                <span>Silent notification (no sound)</span>
+              </label>
+            </div>
+            <button id="testTgBtn" type="button" class="btn btn-primary btn-sm">Send Test Notification</button>
           </div>
 
           <div class="divider"></div>
@@ -1164,15 +1163,38 @@
         return;
       }
 
-      if (e.target.id === "testNtfyBtn") {
+      if (e.target.id === "detectTgChatBtn") {
+        const btn = e.target;
+        btn.disabled = true;
+        btn.textContent = "Detecting...";
+        api("/api/telegram/detect-chat", {
+          method: "POST",
+          body: JSON.stringify({ bot_token: state.config.bot.telegram.bot_token }),
+        })
+          .then((res) => {
+            state.config.bot.telegram.chat_id = res.chat_id;
+            const input = $("setTgChatId");
+            if (input) input.value = res.chat_id;
+            setDirty(true);
+            showToast(`Detected Chat ID ${res.chat_id} (${res.label})!`, "ok");
+          })
+          .catch((err) => showToast(err.message, "err"))
+          .finally(() => {
+            btn.disabled = false;
+            btn.textContent = "Auto-Detect";
+          });
+        return;
+      }
+
+      if (e.target.id === "testTgBtn") {
         const btn = e.target;
         btn.disabled = true;
         btn.textContent = "Sending...";
-        api("/api/ntfy/test", {
+        api("/api/telegram/test", {
           method: "POST",
-          body: JSON.stringify({ ntfy: state.config.bot.ntfy }),
+          body: JSON.stringify({ telegram: state.config.bot.telegram }),
         })
-          .then(() => showToast("Test notification sent! Check your phone.", "ok"))
+          .then(() => showToast("Test Telegram ping sent! Check your phone.", "ok"))
           .catch((err) => showToast(err.message, "err"))
           .finally(() => {
             btn.disabled = false;
@@ -1273,8 +1295,8 @@
       const t = e.target;
       if (state.selected.type === "settings") {
         const b = state.config.bot;
-        if (!b.ntfy) {
-          b.ntfy = { enabled: false, server_url: "https://ntfy.sh", topic: "", token: "", priority: "high", tags: "bell,twitch", notify_on_dry_run: true };
+        if (!b.telegram) {
+          b.telegram = { enabled: false, bot_token: "", chat_id: "", notify_on_dry_run: true, disable_notification: false };
         }
         if (t.id === "setDryRun") b.dry_run = t.checked;
         if (t.id === "setPollInterval") b.poll_interval_seconds = Number(t.value) || 30;
@@ -1282,12 +1304,11 @@
         if (t.id === "setDelayMin") b.reply_delay_min_seconds = Number(t.value) || 0;
         if (t.id === "setDelayMax") b.reply_delay_max_seconds = Number(t.value) || 0;
         if (t.id === "setGlobalRate") b.global_rate_limit_seconds = Number(t.value) || 0;
-        if (t.id === "setNtfyEnabled") b.ntfy.enabled = t.checked;
-        if (t.id === "setNtfyTopic") b.ntfy.topic = t.value.trim();
-        if (t.id === "setNtfyPriority") b.ntfy.priority = t.value;
-        if (t.id === "setNtfyServer") b.ntfy.server_url = t.value.trim() || "https://ntfy.sh";
-        if (t.id === "setNtfyToken") b.ntfy.token = t.value.trim();
-        if (t.id === "setNtfyDryRun") b.ntfy.notify_on_dry_run = t.checked;
+        if (t.id === "setTgEnabled") b.telegram.enabled = t.checked;
+        if (t.id === "setTgToken") b.telegram.bot_token = t.value.trim();
+        if (t.id === "setTgChatId") b.telegram.chat_id = t.value.trim();
+        if (t.id === "setTgDryRun") b.telegram.notify_on_dry_run = t.checked;
+        if (t.id === "setTgSilent") b.telegram.disable_notification = t.checked;
         setDirty(true);
         return;
       }

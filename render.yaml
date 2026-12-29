@@ -17,9 +17,9 @@ services:
         sync: false
       - key: CONFIG_JSON
         sync: false
-      - key: NTFY_TOPIC
+      - key: TELEGRAM_BOT_TOKEN
         sync: false
-      - key: NTFY_TOKEN
+      - key: TELEGRAM_CHAT_ID
         sync: false
       - key: LOG_LEVEL
         value: INFO

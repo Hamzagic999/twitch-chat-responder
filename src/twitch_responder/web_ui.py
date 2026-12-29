@@ -11,10 +11,11 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from .config import ConfigError, _parse_ntfy, parse_config_dict, save_config, serialize_config
+from .config import ConfigError, _parse_ntfy, _parse_telegram, parse_config_dict, save_config, serialize_config
 from .models import AppConfig, ChatMessage
 from .ntfy import NtfyError
 from .rules import RuleEngine
+from .telegram import TelegramError
 
 logger = logging.getLogger(__name__)
 
@@ -184,6 +185,25 @@ class WebUIController:
         await self.orchestrator.send_test_ntfy(ntfy_settings)
         return {"ok": True}
 
+    async def detect_telegram_chat_payload(self, body: Any) -> dict[str, Any]:
+        bot_token = ""
+        if isinstance(body, dict):
+            bot_token = str(body.get("bot_token", "")).strip()
+        detected = await self.orchestrator.detect_telegram_chat_id(bot_token)
+        return {"ok": True, **detected}
+
+    async def test_telegram_payload(self, body: Any) -> dict[str, Any]:
+        raw_tg = body.get("telegram", body) if isinstance(body, dict) else None
+        if raw_tg is not None:
+            draft = dict(raw_tg) if isinstance(raw_tg, dict) else raw_tg
+            if isinstance(draft, dict):
+                draft["enabled"] = True
+            tg_settings = _parse_telegram(draft, "bot.telegram")
+        else:
+            tg_settings = self.orchestrator.config.bot.telegram
+        await self.orchestrator.send_test_telegram(tg_settings)
+        return {"ok": True}
+
 
 class WebUIServer:
     """Serves the lightweight Web UI, JSON API, and /health endpoint."""
@@ -340,6 +360,38 @@ class WebUIServer:
             except Exception as exc:
                 return web.json_response({"error": f"Failed to send ntfy test: {exc}"}, status=500)
 
+        async def handle_telegram_detect(request: Any) -> Any:
+            denied = _require_auth(request)
+            if denied:
+                return denied
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            try:
+                result = await self._controller.detect_telegram_chat_payload(body)
+                return web.json_response(result)
+            except (ConfigError, TelegramError) as exc:
+                return web.json_response({"error": str(exc)}, status=400)
+            except Exception as exc:
+                return web.json_response({"error": f"Failed to detect chat ID: {exc}"}, status=500)
+
+        async def handle_telegram_test(request: Any) -> Any:
+            denied = _require_auth(request)
+            if denied:
+                return denied
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            try:
+                result = await self._controller.test_telegram_payload(body)
+                return web.json_response(result)
+            except (ConfigError, TelegramError) as exc:
+                return web.json_response({"error": str(exc)}, status=400)
+            except Exception as exc:
+                return web.json_response({"error": f"Failed to send Telegram test: {exc}"}, status=500)
+
         app = web.Application()
         app.router.add_get("/health", handle_health)
         app.router.add_get("/", handle_index)
@@ -352,6 +404,8 @@ class WebUIServer:
         app.router.add_post("/api/test-rule", handle_test_rule)
         app.router.add_post("/api/poll", handle_poll_now)
         app.router.add_post("/api/ntfy/test", handle_test_ntfy)
+        app.router.add_post("/api/telegram/detect-chat", handle_telegram_detect)
+        app.router.add_post("/api/telegram/test", handle_telegram_test)
 
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()

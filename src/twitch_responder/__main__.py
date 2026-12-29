@@ -18,6 +18,7 @@ from .eventsub import EventSubClient
 from .models import AppConfig, TwitchUser
 from .ntfy import NtfyNotifier
 from .orchestrator import BotOrchestrator
+from .telegram import TelegramNotifier
 from .twitch_api import HelixClient
 from .web_ui import WebUIServer
 
@@ -103,6 +104,7 @@ async def _run_bot(config: AppConfig, config_path: Path) -> None:
 
         helix = HelixClient(token_manager=token_manager, session=session)
         notifier = NtfyNotifier(session=session)
+        telegram_notifier = TelegramNotifier(session=session)
 
         orchestrator: Optional[BotOrchestrator] = None
 
@@ -130,6 +132,7 @@ async def _run_bot(config: AppConfig, config_path: Path) -> None:
             eventsub=eventsub,
             bot_user=bot_user,
             notifier=notifier,
+            telegram_notifier=telegram_notifier,
         )
 
         web_server = WebUIServer(

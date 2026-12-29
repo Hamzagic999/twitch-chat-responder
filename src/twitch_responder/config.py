@@ -16,6 +16,7 @@ from .models import (
     NtfyPriority,
     NtfySettings,
     RuleConfig,
+    TelegramSettings,
     TriggerType,
 )
 
@@ -204,6 +205,38 @@ def _parse_ntfy(raw: Any, path: str = "bot.ntfy") -> NtfySettings:
     )
 
 
+def _parse_telegram(raw: Any, path: str = "bot.telegram") -> TelegramSettings:
+    if raw is None:
+        return TelegramSettings()
+    data = _require_mapping(raw, path)
+    enabled = bool(data.get("enabled", False))
+    bot_token = str(data.get("bot_token", "")).strip()
+    chat_id = str(data.get("chat_id", "")).strip()
+
+    if enabled:
+        if not bot_token and not os.getenv("TELEGRAM_BOT_TOKEN", "").strip():
+            raise ConfigError(
+                f"`{path}.bot_token` is required when Telegram notifications are enabled "
+                "(or set TELEGRAM_BOT_TOKEN env var)."
+            )
+        if not chat_id and not os.getenv("TELEGRAM_CHAT_ID", "").strip():
+            raise ConfigError(
+                f"`{path}.chat_id` is required when Telegram notifications are enabled "
+                "(click Auto-Detect Chat ID or set TELEGRAM_CHAT_ID env var)."
+            )
+
+    notify_on_dry_run = bool(data.get("notify_on_dry_run", True))
+    disable_notification = bool(data.get("disable_notification", False))
+
+    return TelegramSettings(
+        enabled=enabled,
+        bot_token=bot_token,
+        chat_id=chat_id,
+        notify_on_dry_run=notify_on_dry_run,
+        disable_notification=disable_notification,
+    )
+
+
 def parse_config_dict(raw: Any, *, allow_empty_channels: bool = False) -> AppConfig:
     """Validate and convert a raw dictionary into an AppConfig."""
     root = _require_mapping(raw, "config")
@@ -244,6 +277,7 @@ def parse_config_dict(raw: Any, *, allow_empty_channels: bool = False) -> AppCon
         raise ConfigError("`bot.health_port` must be between 0 and 65535.")
 
     ntfy_settings = _parse_ntfy(bot_raw.get("ntfy"), "bot.ntfy")
+    telegram_settings = _parse_telegram(bot_raw.get("telegram"), "bot.telegram")
 
     bot_settings = BotSettings(
         username=username,
@@ -255,6 +289,7 @@ def parse_config_dict(raw: Any, *, allow_empty_channels: bool = False) -> AppCon
         dry_run=dry_run,
         health_port=health_port_raw,
         ntfy=ntfy_settings,
+        telegram=telegram_settings,
     )
 
     global_rules_raw = root.get("global_rules", [])
@@ -364,6 +399,13 @@ def serialize_config(config: AppConfig) -> dict[str, Any]:
                 "priority": config.bot.ntfy.priority,
                 "tags": config.bot.ntfy.tags,
                 "notify_on_dry_run": config.bot.ntfy.notify_on_dry_run,
+            },
+            "telegram": {
+                "enabled": config.bot.telegram.enabled,
+                "bot_token": config.bot.telegram.bot_token,
+                "chat_id": config.bot.telegram.chat_id,
+                "notify_on_dry_run": config.bot.telegram.notify_on_dry_run,
+                "disable_notification": config.bot.telegram.disable_notification,
             },
         },
         "channels": [
