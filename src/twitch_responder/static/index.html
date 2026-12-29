@@ -1,0 +1,1364 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Twitch Chat Responder</title>
+  <style>
+    :root {
+      --bg: #0e0e12;
+      --surface: #18181f;
+      --surface-2: #21212c;
+      --border: #2e2e3d;
+      --text: #efeff5;
+      --muted: #9c9cb0;
+      --accent: #9146ff;
+      --accent-hover: #a970ff;
+      --accent-soft: rgba(145, 70, 255, 0.16);
+      --live: #eb2f42;
+      --live-soft: rgba(235, 47, 66, 0.16);
+      --ok: #22c55e;
+      --ok-soft: rgba(34, 197, 94, 0.15);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --danger: #ef4444;
+      --radius: 10px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Login overlay */
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 380px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 28px;
+    }
+    .login-card h1 {
+      margin: 0 0 6px;
+      font-size: 20px;
+    }
+    .login-card p {
+      margin: 0 0 20px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    /* App Shell */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background: rgba(14, 14, 18, 0.92);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 16px;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .pill.live { background: var(--live-soft); color: #ff7a87; border-color: rgba(235,47,66,0.35); }
+    .pill.ok { background: var(--ok-soft); color: #6ee7b7; border-color: rgba(34,197,94,0.35); }
+    .pill.warn { background: var(--warn-soft); color: #fcd34d; border-color: rgba(245,158,11,0.35); }
+    .pill.accent { background: var(--accent-soft); color: #d8b4fe; border-color: rgba(145,70,255,0.4); }
+
+    .pulse {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--live);
+      display: inline-block;
+      animation: pulse 1.6s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(0.8); }
+    }
+
+    .container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 20px;
+    }
+
+    /* Status cards */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px 16px;
+    }
+    .stat-label {
+      font-size: 12px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .stat-value {
+      font-size: 22px;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+    .stat-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Workspace layout */
+    .workspace {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .panel-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin: 0 0 12px;
+      font-size: 14px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+
+    /* Buttons & Inputs */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s, opacity 0.12s;
+    }
+    .btn:hover { background: #2b2b38; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-danger {
+      background: transparent;
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fca5a5;
+    }
+    .btn-danger:hover { background: rgba(239, 68, 68, 0.15); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="number"],
+    select,
+    textarea {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      outline: none;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+    }
+    textarea {
+      resize: vertical;
+      min-height: 74px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+    }
+    label.field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .hint {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+
+    /* Sidebar */
+    .add-channel-row {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: var(--surface-2);
+      cursor: pointer;
+      transition: border-color 0.12s, background 0.12s;
+    }
+    .nav-item:hover { border-color: var(--border); }
+    .nav-item.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+    .nav-item-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .nav-item-name {
+      font-weight: 600;
+      font-size: 13.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .nav-item-meta {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      background: #525266;
+    }
+    .dot.live { background: var(--live); box-shadow: 0 0 8px var(--live); }
+    .dot.disabled { background: transparent; border: 1.5px solid #525266; }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 14px 0;
+    }
+
+    /* Rule cards */
+    .rule-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .rule-card.disabled-card { opacity: 0.65; }
+    .rule-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+    .rule-name-input {
+      max-width: 280px;
+      font-weight: 600;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 680px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+    .field { margin-bottom: 12px; }
+    .checkbox-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .checkbox-row input { width: auto; accent-color: var(--accent); }
+
+    .chip-row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+    }
+    .chip {
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .chip:hover { color: var(--text); border-color: var(--accent); }
+
+    .seg-control {
+      display: inline-flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 3px;
+      gap: 3px;
+      margin-bottom: 8px;
+    }
+    .seg-btn {
+      padding: 5px 10px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    /* Lower sections: Simulator + Activity */
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      margin-top: 18px;
+    }
+    @media (max-width: 860px) {
+      .bottom-grid { grid-template-columns: 1fr; }
+    }
+    .sim-result {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .sim-result.matched { border-color: rgba(34,197,94,0.5); background: var(--ok-soft); }
+
+    .activity-list {
+      max-height: 260px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .activity-item {
+      font-size: 12.5px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      align-items: baseline;
+    }
+    .activity-time {
+      color: var(--muted);
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      flex-shrink: 0;
+    }
+    .tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 4px;
+      text-transform: uppercase;
+      flex-shrink: 0;
+    }
+    .tag.live { background: var(--live-soft); color: #ff7a87; }
+    .tag.reply { background: var(--ok-soft); color: #6ee7b7; }
+    .tag.dry_run { background: var(--warn-soft); color: #fcd34d; }
+    .tag.error, .tag.warning { background: rgba(239,68,68,0.18); color: #fca5a5; }
+    .tag.config, .tag.info, .tag.offline { background: var(--surface-2); color: var(--muted); }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 50;
+      padding: 11px 16px;
+      border-radius: 10px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+      max-width: 420px;
+    }
+    .toast.ok { border-color: rgba(34,197,94,0.5); color: #86efac; }
+    .toast.err { border-color: rgba(239,68,68,0.6); color: #fca5a5; }
+    .empty-state {
+      text-align: center;
+      padding: 36px 20px;
+      color: var(--muted);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+    }
+  </style>
+</head>
+<body>
+  <!-- Login View -->
+  <div id="loginView" class="login-wrap hidden">
+    <form id="loginForm" class="login-card">
+      <h1>Twitch Chat Responder</h1>
+      <p>Sign in with your <code>UI_PASSWORD</code> to manage channels and auto-reply rules.</p>
+      <div class="field">
+        <label class="field-label" for="loginPassword">Password</label>
+        <input id="loginPassword" type="password" autocomplete="current-password" required />
+      </div>
+      <div id="loginError" class="hint" style="color:#fca5a5;margin-bottom:10px;"></div>
+      <button type="submit" class="btn btn-primary" style="width:100%;">Sign In</button>
+    </form>
+  </div>
+
+  <!-- Main Dashboard View -->
+  <div id="appView" class="hidden">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>Twitch Chat Responder</span>
+        <span id="botUserBadge" class="pill accent">@...</span>
+      </div>
+      <div class="topbar-right">
+        <span id="dryRunBadge" class="pill warn hidden">Dry Run</span>
+        <span id="wsBadge" class="pill">Standby</span>
+        <span id="unsavedBadge" class="pill warn hidden">Unsaved changes</span>
+        <button id="saveBtn" class="btn btn-primary">Save &amp; Apply</button>
+        <button id="logoutBtn" class="btn btn-sm hidden">Log Out</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Live Right Now</div>
+          <div id="statLiveCount" class="stat-value">0</div>
+          <div id="statLiveNames" class="stat-sub">Waiting for streams...</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Watched Channels</div>
+          <div id="statWatchedCount" class="stat-value">0</div>
+          <div id="statMissingWarn" class="stat-sub">Runs in unison when overlapping</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Replies Sent</div>
+          <div id="statReplies" class="stat-value">0</div>
+          <div id="statMessages" class="stat-sub">0 chat messages seen</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Live Check</div>
+          <div id="statUptime" class="stat-value">0m</div>
+          <div class="stat-sub" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;">
+            <span id="statLastPoll">Checking...</span>
+            <button id="pollNowBtn" class="btn btn-sm">Check Now</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="workspace">
+        <!-- Left Sidebar -->
+        <aside class="panel">
+          <div class="panel-title"><span>Channels</span></div>
+          <div class="add-channel-row">
+            <input id="newChannelInput" type="text" placeholder="streamer_username" />
+            <button id="addChannelBtn" class="btn btn-primary btn-sm">Add</button>
+          </div>
+          <div id="channelList" class="nav-list"></div>
+
+          <div class="divider"></div>
+          <div class="nav-list">
+            <div id="navGlobalRules" class="nav-item">
+              <div class="nav-item-main">
+                <span class="nav-item-name">Global Rules</span>
+              </div>
+              <span id="globalRulesCount" class="nav-item-meta">0</span>
+            </div>
+            <div id="navSettings" class="nav-item">
+              <div class="nav-item-main">
+                <span class="nav-item-name">Bot Settings</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Editor -->
+        <section id="editorPanel" class="panel"></section>
+      </section>
+
+      <!-- Simulator & Recent Activity -->
+      <section class="bottom-grid">
+        <div class="panel">
+          <div class="panel-title"><span>Test a Message (Simulator)</span></div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label" for="simChannel">Channel</label>
+              <select id="simChannel"></select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="simChatter">Sender Username</label>
+              <input id="simChatter" type="text" placeholder="streamer_one" />
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="simText">Chat Message</label>
+            <div style="display:flex;gap:8px;">
+              <input id="simText" type="text" placeholder="Hey @yourname or trigger phrase..." />
+              <button id="simBtn" class="btn btn-primary">Test</button>
+            </div>
+            <div class="hint">Tests against your current rules (including unsaved edits) without sending anything to Twitch.</div>
+          </div>
+          <div id="simResult" class="sim-result hidden"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-title"><span>Recent Activity</span></div>
+          <div id="activityList" class="activity-list">
+            <div class="hint">No activity yet.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    const state = {
+      config: null,
+      status: null,
+      selected: { type: "channel", index: 0 }, // {type: 'channel', index} | {type: 'global'} | {type: 'settings'}
+      dirty: false,
+      pollTimer: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function showToast(msg, kind = "ok") {
+      const el = $("toast");
+      el.textContent = msg;
+      el.className = `toast ${kind}`;
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.add("hidden"), 4200);
+    }
+
+    function setDirty(flag) {
+      state.dirty = flag;
+      $("unsavedBadge").classList.toggle("hidden", !flag);
+    }
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+        ...options,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status === 401 && path !== "/api/auth/login") {
+          showLogin();
+        }
+        throw new Error(data.error || `Request failed (${res.status})`);
+      }
+      return data;
+    }
+
+    function showLogin() {
+      clearInterval(state.pollTimer);
+      $("appView").classList.add("hidden");
+      $("loginView").classList.remove("hidden");
+      $("loginPassword").focus();
+    }
+
+    async function boot() {
+      const auth = await api("/api/auth/status");
+      if (auth.auth_required && !auth.authenticated) {
+        showLogin();
+        return;
+      }
+      $("logoutBtn").classList.toggle("hidden", !auth.auth_required);
+      $("loginView").classList.add("hidden");
+      $("appView").classList.remove("hidden");
+
+      const [cfgRes, statusRes] = await Promise.all([
+        api("/api/config"),
+        api("/api/status"),
+      ]);
+      state.config = cfgRes.config;
+      state.status = statusRes;
+      if (state.config.channels.length === 0) {
+        state.selected = { type: "channel", index: -1 };
+      } else {
+        state.selected = { type: "channel", index: 0 };
+      }
+      setDirty(false);
+      renderAll();
+
+      clearInterval(state.pollTimer);
+      state.pollTimer = setInterval(refreshStatus, 5000);
+    }
+
+    async function refreshStatus() {
+      try {
+        state.status = await api("/api/status");
+        renderStatus();
+        renderSidebar();
+      } catch (_) {}
+    }
+
+    function formatUptime(sec) {
+      if (!sec || sec < 60) return `${Math.round(sec || 0)}s`;
+      const mins = Math.floor(sec / 60);
+      if (mins < 60) return `${mins}m`;
+      const hrs = Math.floor(mins / 60);
+      if (hrs < 24) return `${hrs}h ${mins % 60}m`;
+      return `${Math.floor(hrs / 24)}d ${hrs % 24}h`;
+    }
+
+    function renderStatus() {
+      const s = state.status;
+      if (!s) return;
+      $("botUserBadge").textContent = `@${s.bot_user}`;
+      $("dryRunBadge").classList.toggle("hidden", !s.dry_run);
+
+      const wsBadge = $("wsBadge");
+      if (s.live_channels.length > 0 && s.websocket_connected) {
+        wsBadge.className = "pill live";
+        wsBadge.innerHTML = `<span class="pulse"></span> ${s.live_channels.length} Live • Connected`;
+      } else if (s.live_channels.length > 0) {
+        wsBadge.className = "pill warn";
+        wsBadge.textContent = `${s.live_channels.length} Live • Connecting...`;
+      } else {
+        wsBadge.className = "pill";
+        wsBadge.textContent = "All Offline • Standby";
+      }
+
+      $("statLiveCount").textContent = String(s.live_channels.length);
+      $("statLiveNames").textContent = s.live_channels.length
+        ? s.live_channels.map((c) => `#${c}`).join(", ")
+        : "No watched channels live right now";
+
+      $("statWatchedCount").textContent = String(s.watched_channels.length);
+      $("statMissingWarn").textContent = s.missing_channels && s.missing_channels.length
+        ? `Not found on Twitch: ${s.missing_channels.join(", ")}`
+        : "Overlapping streams run in unison";
+
+      $("statReplies").textContent = String(s.replies_sent);
+      $("statMessages").textContent = `${s.messages_seen} chat messages seen`;
+      $("statUptime").textContent = formatUptime(s.uptime_seconds);
+      $("statLastPoll").textContent = s.last_poll_at
+        ? `Last check ${new Date(s.last_poll_at * 1000).toLocaleTimeString()}`
+        : "Pending first check";
+
+      const list = $("activityList");
+      const events = s.recent_events || [];
+      if (!events.length) {
+        list.innerHTML = `<div class="hint">No activity yet.</div>`;
+      } else {
+        list.innerHTML = events.map((ev) => {
+          const t = new Date(ev.ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+          const ch = ev.channel ? `<strong>#${esc(ev.channel)}</strong> ` : "";
+          return `
+            <div class="activity-item">
+              <span class="activity-time">${esc(t)}</span>
+              <span class="tag ${esc(ev.kind)}">${esc(ev.kind)}</span>
+              <span>${ch}${esc(ev.message)}</span>
+            </div>
+          `;
+        }).join("");
+      }
+    }
+
+    function renderSidebar() {
+      const liveSet = new Set((state.status && state.status.live_channels) || []);
+      const container = $("channelList");
+      const channels = state.config.channels;
+
+      if (!channels.length) {
+        container.innerHTML = `<div class="hint" style="padding:8px 2px;">Add one or more Twitch streamer usernames above.</div>`;
+      } else {
+        container.innerHTML = channels.map((ch, idx) => {
+          const isActive = state.selected.type === "channel" && state.selected.index === idx;
+          const isLive = liveSet.has(ch.name);
+          const dotCls = !ch.enabled ? "dot disabled" : (isLive ? "dot live" : "dot");
+          return `
+            <div class="nav-item ${isActive ? "active" : ""}" data-select-channel="${idx}">
+              <div class="nav-item-main">
+                <span class="${dotCls}"></span>
+                <span class="nav-item-name">#${esc(ch.name)}</span>
+              </div>
+              <span class="nav-item-meta">${isLive ? "LIVE" : `${ch.rules.length} rule${ch.rules.length === 1 ? "" : "s"}`}</span>
+            </div>
+          `;
+        }).join("");
+      }
+
+      $("globalRulesCount").textContent = String(state.config.global_rules.length);
+      $("navGlobalRules").classList.toggle("active", state.selected.type === "global");
+      $("navSettings").classList.toggle("active", state.selected.type === "settings");
+
+      // Sync simulator channel dropdown
+      const simSel = $("simChannel");
+      const prev = simSel.value;
+      simSel.innerHTML = channels.length
+        ? channels.map((ch) => `<option value="${esc(ch.name)}">#${esc(ch.name)}</option>`).join("")
+        : `<option value="">Add a channel first</option>`;
+      if (channels.some((c) => c.name === prev)) simSel.value = prev;
+    }
+
+    function defaultRule(channelName = "") {
+      return {
+        name: "new-rule",
+        enabled: true,
+        trigger_type: "mention",
+        from_users: channelName ? [channelName] : ["*"],
+        phrases: [],
+        match_mode: "contains",
+        case_sensitive: false,
+        reply_as_thread: true,
+        cooldown_seconds: 60,
+        per_user_cooldown_seconds: 0,
+        replies: ["Hey @{chatter}!"],
+      };
+    }
+
+    function renderRulesList(rules, scope, channelName = "") {
+      if (!rules.length) {
+        return `
+          <div class="empty-state">
+            <p style="margin:0 0 10px;">No rules yet${channelName ? ` for #${esc(channelName)}` : ""}.</p>
+            <button class="btn btn-primary btn-sm" data-add-rule="${scope}">+ Add First Rule</button>
+          </div>
+        `;
+      }
+      return rules.map((rule, rIdx) => {
+        const isAnyUser = !rule.from_users || rule.from_users.length === 0 || rule.from_users.includes("*");
+        const specificUsersStr = isAnyUser ? "" : rule.from_users.join(", ");
+        const showPhrases = rule.trigger_type !== "mention";
+        const phrasesText = (rule.phrases || []).join("\n");
+        const repliesText = (rule.replies || []).join("\n");
+
+        return `
+          <div class="rule-card ${rule.enabled ? "" : "disabled-card"}" data-rule-scope="${scope}" data-rule-index="${rIdx}">
+            <div class="rule-header">
+              <div style="display:flex;align-items:center;gap:10px;flex:1;min-width:200px;">
+                <label class="checkbox-row" title="Enable or disable rule">
+                  <input type="checkbox" data-field="enabled" ${rule.enabled ? "checked" : ""} />
+                </label>
+                <input type="text" class="rule-name-input" data-field="name" value="${esc(rule.name)}" placeholder="Rule name" />
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn-sm" data-dup-rule="${rIdx}" data-scope="${scope}">Duplicate</button>
+                <button class="btn btn-sm btn-danger" data-del-rule="${rIdx}" data-scope="${scope}">Delete</button>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field">
+                <label class="field-label">What activates this rule?</label>
+                <select data-field="trigger_type">
+                  <option value="mention" ${rule.trigger_type === "mention" ? "selected" : ""}>Mentioned (@you)</option>
+                  <option value="phrase" ${rule.trigger_type === "phrase" ? "selected" : ""}>Trigger word / phrase</option>
+                  <option value="mention_or_phrase" ${rule.trigger_type === "mention_or_phrase" ? "selected" : ""}>Mentioned OR trigger phrase</option>
+                  <option value="mention_and_phrase" ${rule.trigger_type === "mention_and_phrase" ? "selected" : ""}>Mentioned AND trigger phrase</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label class="field-label">Who can trigger it?</label>
+                <div class="seg-control">
+                  <button type="button" class="seg-btn ${isAnyUser ? "active" : ""}" data-user-mode="any">Anyone</button>
+                  <button type="button" class="seg-btn ${!isAnyUser ? "active" : ""}" data-user-mode="specific">Specific account(s)</button>
+                </div>
+                <div class="${isAnyUser ? "hidden" : ""}" data-specific-users-wrap>
+                  <input type="text" data-field="from_users_str" value="${esc(specificUsersStr)}" placeholder="streamer_name, trusted_mod" />
+                  <div class="hint">Comma-separated Twitch usernames.${channelName ? ` <a href="#" data-insert-owner="${esc(channelName)}" style="color:var(--accent-hover);">+ ${esc(channelName)}</a>` : ""}</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="${showPhrases ? "" : "hidden"}" data-phrases-wrap>
+              <div class="grid-2">
+                <div class="field">
+                  <label class="field-label">Trigger words / phrases (one per line)</label>
+                  <textarea data-field="phrases_text" placeholder="roll call&#10;who is in chat">${esc(phrasesText)}</textarea>
+                </div>
+                <div class="field">
+                  <label class="field-label">Match style</label>
+                  <select data-field="match_mode" style="margin-bottom:10px;">
+                    <option value="contains" ${rule.match_mode === "contains" ? "selected" : ""}>Contains anywhere in message</option>
+                    <option value="word" ${rule.match_mode === "word" ? "selected" : ""}>Whole word / command (e.g. !checkin)</option>
+                    <option value="exact" ${rule.match_mode === "exact" ? "selected" : ""}>Exact full message</option>
+                    <option value="regex" ${rule.match_mode === "regex" ? "selected" : ""}>Regular expression (regex)</option>
+                  </select>
+                  <label class="checkbox-row">
+                    <input type="checkbox" data-field="case_sensitive" ${rule.case_sensitive ? "checked" : ""} />
+                    <span>Case sensitive</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field-label">Replies to send (one per line — picks randomly without repeating back-to-back)</label>
+              <textarea data-field="replies_text" placeholder="Hey @{chatter}!&#10;Present!">${esc(repliesText)}</textarea>
+              <div class="chip-row">
+                <button type="button" class="chip" data-insert-token="{chatter}">+ {chatter}</button>
+                <button type="button" class="chip" data-insert-token="{channel}">+ {channel}</button>
+                <button type="button" class="chip" data-insert-token="{bot}">+ {bot}</button>
+              </div>
+            </div>
+
+            <div class="grid-3" style="align-items:center;">
+              <label class="checkbox-row">
+                <input type="checkbox" data-field="reply_as_thread" ${rule.reply_as_thread ? "checked" : ""} />
+                <span>Reply directly to message (thread)</span>
+              </label>
+              <div>
+                <label class="field-label">Rule cooldown (sec)</label>
+                <input type="number" min="0" step="1" data-field="cooldown_seconds" value="${rule.cooldown_seconds ?? ""}" placeholder="Default (${state.config.bot.default_cooldown_seconds}s)" />
+              </div>
+              <div>
+                <label class="field-label">Per-user cooldown (sec)</label>
+                <input type="number" min="0" step="1" data-field="per_user_cooldown_seconds" value="${rule.per_user_cooldown_seconds ?? 0}" />
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderEditor() {
+      const panel = $("editorPanel");
+      const sel = state.selected;
+
+      if (sel.type === "settings") {
+        const b = state.config.bot;
+        panel.innerHTML = `
+          <div class="panel-title"><span>Bot Settings</span></div>
+          <div class="field">
+            <label class="checkbox-row">
+              <input id="setDryRun" type="checkbox" ${b.dry_run ? "checked" : ""} />
+              <span><strong>Dry Run Mode</strong> — log matches without sending real Twitch chat messages</span>
+            </label>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label">Live status check interval (seconds, min 5)</label>
+              <input id="setPollInterval" type="number" min="5" step="1" value="${b.poll_interval_seconds}" />
+            </div>
+            <div class="field">
+              <label class="field-label">Default rule cooldown (seconds)</label>
+              <input id="setDefaultCooldown" type="number" min="0" step="1" value="${b.default_cooldown_seconds}" />
+            </div>
+            <div class="field">
+              <label class="field-label">Reply delay min (seconds)</label>
+              <input id="setDelayMin" type="number" min="0" step="0.1" value="${b.reply_delay_min_seconds}" />
+            </div>
+            <div class="field">
+              <label class="field-label">Reply delay max (seconds)</label>
+              <input id="setDelayMax" type="number" min="0" step="0.1" value="${b.reply_delay_max_seconds}" />
+            </div>
+            <div class="field">
+              <label class="field-label">Global spacing between replies across overlapping channels (sec)</label>
+              <input id="setGlobalRate" type="number" min="0" step="0.1" value="${b.global_rate_limit_seconds}" />
+            </div>
+          </div>
+          <div class="divider"></div>
+          <div class="field">
+            <label class="field-label">Backup / Render Free Tier Persistence</label>
+            <div class="hint" style="margin-bottom:8px;">
+              On hosts without a persistent disk (such as Render Free Tier), copy your config below and paste it into the <code>CONFIG_JSON</code> environment variable so your channels &amp; rules survive restarts.
+            </div>
+            <button id="copyConfigJsonBtn" type="button" class="btn btn-sm">Copy CONFIG_JSON to Clipboard</button>
+          </div>
+        `;
+        return;
+      }
+
+      if (sel.type === "global") {
+        panel.innerHTML = `
+          <div class="rule-header">
+            <div>
+              <h2 style="margin:0;font-size:18px;">Global Rules</h2>
+              <div class="hint">Applied across every enabled live channel that has "Include Global Rules" turned on.</div>
+            </div>
+            <button class="btn btn-primary btn-sm" data-add-rule="global">+ Add Global Rule</button>
+          </div>
+          ${renderRulesList(state.config.global_rules, "global")}
+        `;
+        return;
+      }
+
+      const ch = state.config.channels[sel.index];
+      if (!ch) {
+        panel.innerHTML = `
+          <div class="empty-state">
+            <h2 style="margin:0 0 8px;color:var(--text);font-size:18px;">No channels added yet</h2>
+            <p style="margin:0;">Enter a Twitch streamer's username on the left and click <strong>Add</strong> to choose your first channel.</p>
+          </div>
+        `;
+        return;
+      }
+
+      const liveSet = new Set((state.status && state.status.live_channels) || []);
+      const isLive = liveSet.has(ch.name);
+
+      panel.innerHTML = `
+        <div class="rule-header">
+          <div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <h2 style="margin:0;font-size:19px;">#${esc(ch.name)}</h2>
+              <span class="pill ${isLive ? "live" : ""}">${isLive ? "LIVE NOW" : "Offline"}</span>
+            </div>
+            <div style="display:flex;gap:16px;margin-top:8px;flex-wrap:wrap;">
+              <label class="checkbox-row">
+                <input id="chEnabled" type="checkbox" ${ch.enabled ? "checked" : ""} />
+                <span>Channel enabled</span>
+              </label>
+              <label class="checkbox-row">
+                <input id="chUseGlobal" type="checkbox" ${ch.use_global_rules ? "checked" : ""} />
+                <span>Include Global Rules (${state.config.global_rules.length})</span>
+              </label>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-primary btn-sm" data-add-rule="channel">+ Add Rule</button>
+            <button id="deleteChannelBtn" class="btn btn-danger btn-sm">Remove Channel</button>
+          </div>
+        </div>
+        ${renderRulesList(ch.rules, "channel", ch.name)}
+      `;
+    }
+
+    function renderAll() {
+      renderStatus();
+      renderSidebar();
+      renderEditor();
+    }
+
+    function getRulesRef(scope) {
+      if (scope === "global") return state.config.global_rules;
+      return state.config.channels[state.selected.index].rules;
+    }
+
+    // Event Delegation
+    $("channelList").addEventListener("click", (e) => {
+      const item = e.target.closest("[data-select-channel]");
+      if (!item) return;
+      state.selected = { type: "channel", index: Number(item.dataset.selectChannel) };
+      renderSidebar();
+      renderEditor();
+    });
+
+    $("navGlobalRules").addEventListener("click", () => {
+      state.selected = { type: "global" };
+      renderSidebar();
+      renderEditor();
+    });
+
+    $("navSettings").addEventListener("click", () => {
+      state.selected = { type: "settings" };
+      renderSidebar();
+      renderEditor();
+    });
+
+    function addChannel() {
+      const input = $("newChannelInput");
+      const name = input.value.trim().replace(/^[#@]+/, "").toLowerCase();
+      if (!name) return;
+      if (state.config.channels.some((c) => c.name === name)) {
+        showToast(`#${name} is already in your channel list.`, "err");
+        return;
+      }
+      state.config.channels.push({
+        name,
+        enabled: true,
+        use_global_rules: true,
+        rules: [defaultRule(name)],
+      });
+      input.value = "";
+      state.selected = { type: "channel", index: state.config.channels.length - 1 };
+      setDirty(true);
+      renderSidebar();
+      renderEditor();
+    }
+
+    $("addChannelBtn").addEventListener("click", addChannel);
+    $("newChannelInput").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); addChannel(); }
+    });
+
+    $("editorPanel").addEventListener("click", (e) => {
+      const addRuleBtn = e.target.closest("[data-add-rule]");
+      if (addRuleBtn) {
+        const scope = addRuleBtn.dataset.addRule;
+        const chName = scope === "channel" ? state.config.channels[state.selected.index].name : "";
+        getRulesRef(scope).push(defaultRule(chName));
+        setDirty(true);
+        renderSidebar();
+        renderEditor();
+        return;
+      }
+
+      if (e.target.id === "copyConfigJsonBtn") {
+        const jsonStr = JSON.stringify(state.config);
+        navigator.clipboard.writeText(jsonStr).then(
+          () => showToast("Copied CONFIG_JSON! Paste it into Render's CONFIG_JSON env var.", "ok"),
+          () => {
+            window.prompt("Copy this CONFIG_JSON value:", jsonStr);
+          }
+        );
+        return;
+      }
+
+      if (e.target.id === "deleteChannelBtn") {
+        const idx = state.selected.index;
+        state.config.channels.splice(idx, 1);
+        state.selected = { type: "channel", index: Math.min(idx, state.config.channels.length - 1) };
+        setDirty(true);
+        renderSidebar();
+        renderEditor();
+        return;
+      }
+
+      const delBtn = e.target.closest("[data-del-rule]");
+      if (delBtn) {
+        getRulesRef(delBtn.dataset.scope).splice(Number(delBtn.dataset.delRule), 1);
+        setDirty(true);
+        renderSidebar();
+        renderEditor();
+        return;
+      }
+
+      const dupBtn = e.target.closest("[data-dup-rule]");
+      if (dupBtn) {
+        const arr = getRulesRef(dupBtn.dataset.scope);
+        const idx = Number(dupBtn.dataset.dupRule);
+        const copy = JSON.parse(JSON.stringify(arr[idx]));
+        copy.name = `${copy.name}-copy`;
+        arr.splice(idx + 1, 0, copy);
+        setDirty(true);
+        renderSidebar();
+        renderEditor();
+        return;
+      }
+
+      const modeBtn = e.target.closest("[data-user-mode]");
+      if (modeBtn) {
+        const card = modeBtn.closest(".rule-card");
+        const rule = getRulesRef(card.dataset.ruleScope)[Number(card.dataset.ruleIndex)];
+        if (modeBtn.dataset.userMode === "any") {
+          rule.from_users = ["*"];
+        } else {
+          const chName = card.dataset.ruleScope === "channel" ? state.config.channels[state.selected.index].name : "";
+          rule.from_users = chName ? [chName] : [];
+        }
+        setDirty(true);
+        renderEditor();
+        return;
+      }
+
+      const ownerLink = e.target.closest("[data-insert-owner]");
+      if (ownerLink) {
+        e.preventDefault();
+        const card = ownerLink.closest(".rule-card");
+        const rule = getRulesRef(card.dataset.ruleScope)[Number(card.dataset.ruleIndex)];
+        const owner = ownerLink.dataset.insertOwner;
+        const users = (rule.from_users || []).filter((u) => u && u !== "*");
+        if (!users.includes(owner)) users.push(owner);
+        rule.from_users = users;
+        setDirty(true);
+        renderEditor();
+        return;
+      }
+
+      const tokenChip = e.target.closest("[data-insert-token]");
+      if (tokenChip) {
+        const card = tokenChip.closest(".rule-card");
+        const ta = card.querySelector('[data-field="replies_text"]');
+        const token = tokenChip.dataset.insertToken;
+        const start = ta.selectionStart ?? ta.value.length;
+        const end = ta.selectionEnd ?? ta.value.length;
+        ta.value = ta.value.slice(0, start) + token + ta.value.slice(end);
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+        ta.focus();
+      }
+    });
+
+    $("editorPanel").addEventListener("input", handleEditorChange);
+    $("editorPanel").addEventListener("change", handleEditorChange);
+
+    function handleEditorChange(e) {
+      const t = e.target;
+      if (state.selected.type === "settings") {
+        const b = state.config.bot;
+        if (t.id === "setDryRun") b.dry_run = t.checked;
+        if (t.id === "setPollInterval") b.poll_interval_seconds = Number(t.value) || 30;
+        if (t.id === "setDefaultCooldown") b.default_cooldown_seconds = Number(t.value) || 0;
+        if (t.id === "setDelayMin") b.reply_delay_min_seconds = Number(t.value) || 0;
+        if (t.id === "setDelayMax") b.reply_delay_max_seconds = Number(t.value) || 0;
+        if (t.id === "setGlobalRate") b.global_rate_limit_seconds = Number(t.value) || 0;
+        setDirty(true);
+        return;
+      }
+
+      if (t.id === "chEnabled") {
+        state.config.channels[state.selected.index].enabled = t.checked;
+        setDirty(true);
+        renderSidebar();
+        return;
+      }
+      if (t.id === "chUseGlobal") {
+        state.config.channels[state.selected.index].use_global_rules = t.checked;
+        setDirty(true);
+        return;
+      }
+
+      const card = t.closest(".rule-card");
+      if (!card || !t.dataset.field) return;
+      const rule = getRulesRef(card.dataset.ruleScope)[Number(card.dataset.ruleIndex)];
+      const f = t.dataset.field;
+
+      if (f === "enabled") {
+        rule.enabled = t.checked;
+        card.classList.toggle("disabled-card", !t.checked);
+      } else if (f === "name") {
+        rule.name = t.value;
+      } else if (f === "trigger_type") {
+        rule.trigger_type = t.value;
+        card.querySelector("[data-phrases-wrap]").classList.toggle("hidden", t.value === "mention");
+      } else if (f === "from_users_str") {
+        rule.from_users = t.value
+          .split(",")
+          .map((s) => s.trim().replace(/^@+/, "").toLowerCase())
+          .filter(Boolean);
+      } else if (f === "phrases_text") {
+        rule.phrases = t.value.split("\n").map((s) => s.trim()).filter(Boolean);
+      } else if (f === "match_mode") {
+        rule.match_mode = t.value;
+      } else if (f === "case_sensitive") {
+        rule.case_sensitive = t.checked;
+      } else if (f === "replies_text") {
+        rule.replies = t.value.split("\n").map((s) => s.trim()).filter(Boolean);
+      } else if (f === "reply_as_thread") {
+        rule.reply_as_thread = t.checked;
+      } else if (f === "cooldown_seconds") {
+        rule.cooldown_seconds = t.value === "" ? null : Number(t.value);
+      } else if (f === "per_user_cooldown_seconds") {
+        rule.per_user_cooldown_seconds = t.value === "" ? 0 : Number(t.value);
+      }
+      setDirty(true);
+    }
+
+    $("saveBtn").addEventListener("click", async () => {
+      const btn = $("saveBtn");
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+      try {
+        const res = await api("/api/config", {
+          method: "PUT",
+          body: JSON.stringify({ config: state.config }),
+        });
+        state.config = res.config;
+        setDirty(false);
+        await refreshStatus();
+        renderEditor();
+        if (res.missing_channels && res.missing_channels.length) {
+          showToast(`Saved, but Twitch user(s) not found: ${res.missing_channels.join(", ")}`, "err");
+        } else {
+          showToast("Saved & applied live!", "ok");
+        }
+      } catch (err) {
+        showToast(err.message, "err");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Save & Apply";
+      }
+    });
+
+    $("pollNowBtn").addEventListener("click", async () => {
+      const btn = $("pollNowBtn");
+      btn.disabled = true;
+      try {
+        const res = await api("/api/poll", { method: "POST" });
+        state.status = res.status;
+        renderStatus();
+        renderSidebar();
+        showToast("Checked Twitch live status.", "ok");
+      } catch (err) {
+        showToast(err.message, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $("simBtn").addEventListener("click", async () => {
+      const box = $("simResult");
+      try {
+        const res = await api("/api/test-rule", {
+          method: "POST",
+          body: JSON.stringify({
+            channel: $("simChannel").value,
+            chatter: $("simChatter").value,
+            text: $("simText").value,
+            config: state.config,
+          }),
+        });
+        box.classList.remove("hidden");
+        if (res.matched) {
+          box.className = "sim-result matched";
+          box.innerHTML = `<strong>Matched rule:</strong> <code>${esc(res.rule_name)}</code><br/><strong>Reply${res.reply_as_thread ? " (threaded)" : ""}:</strong> ${esc(res.reply)}`;
+        } else {
+          box.className = "sim-result";
+          box.textContent = "No rule matched this message.";
+        }
+      } catch (err) {
+        box.className = "sim-result";
+        box.classList.remove("hidden");
+        box.textContent = `Validation error: ${err.message}`;
+      }
+    });
+
+    $("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("loginError").textContent = "";
+      try {
+        await api("/api/auth/login", {
+          method: "POST",
+          body: JSON.stringify({ password: $("loginPassword").value }),
+        });
+        $("loginPassword").value = "";
+        await boot();
+      } catch (err) {
+        $("loginError").textContent = err.message;
+      }
+    });
+
+    $("logoutBtn").addEventListener("click", async () => {
+      await api("/api/auth/logout", { method: "POST" });
+      showLogin();
+    });
+
+    window.addEventListener("beforeunload", (e) => {
+      if (state.dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    });
+
+    boot().catch((err) => {
+      showToast(err.message, "err");
+    });
+  </script>
+</body>
+</html>

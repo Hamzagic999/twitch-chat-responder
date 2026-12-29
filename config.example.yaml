@@ -1,0 +1,99 @@
+# Twitch Chat Auto-Responder Configuration
+# Copy this file to config.yaml and customize your channels and rules.
+
+bot:
+  # Your Twitch login name (lowercase). Optional — auto-detected from your OAuth token if left blank.
+  username: ""
+  # How often (seconds) to check Twitch for which watched channels are currently live.
+  poll_interval_seconds: 30
+  # Random human-like delay before sending a reply (seconds).
+  reply_delay_min_seconds: 1.0
+  reply_delay_max_seconds: 3.0
+  # Default cooldown per rule per channel (seconds) if not set on the rule.
+  default_cooldown_seconds: 30
+  # Minimum spacing between any two outgoing replies across all overlapping channels.
+  global_rate_limit_seconds: 1.5
+  # Set to true to test matching without actually posting messages to Twitch chat.
+  dry_run: false
+  # Built-in HTTP health check port for Docker / Railway / Fly.io / Render (set 0 to disable).
+  health_port: 8080
+
+# Channels to monitor.
+# The bot only joins and responds in a channel while that streamer is LIVE.
+# If multiple channels are live at the same time, they all run concurrently in unison.
+channels:
+  - name: streamer_one
+    enabled: true
+    # Whether global_rules below also apply to this channel (default: true).
+    use_global_rules: true
+    rules:
+      # Rule 1: Reply when a specific account mentions you (@your_username)
+      - name: streamer-mentions-me
+        trigger_type: mention            # mention | phrase | mention_or_phrase | mention_and_phrase
+        from_users:
+          - streamer_one
+          - trusted_mod
+        reply_as_thread: true            # replies directly to their message in Twitch chat
+        cooldown_seconds: 60
+        replies:
+          - "Hey @{chatter}! I'm here!"
+          - "Yo @{chatter}, what's up?"
+
+      # Rule 2: Reply when a specific account says a trigger word or phrase
+      - name: roll-call-phrase
+        trigger_type: phrase
+        from_users:
+          - streamer_one
+        phrases:
+          - "roll call"
+          - "who is in chat"
+        match_mode: contains             # contains | word | exact | regex
+        case_sensitive: false
+        reply_as_thread: false
+        cooldown_seconds: 120
+        replies:
+          - "Present!"
+          - "Here and watching!"
+
+      # Rule 3: Reply when ANYONE says a specific trigger word
+      - name: anyone-trigger-word
+        trigger_type: phrase
+        from_users: ["*"]                # "*" (or omit from_users) matches any chatter
+        phrases:
+          - "!checkin"
+        match_mode: word
+        cooldown_seconds: 300
+        replies:
+          - "Checked in!"
+
+  - name: streamer_two
+    enabled: true
+    use_global_rules: true
+    rules:
+      # Rule 4: Reply when a specific account EITHER mentions you OR says a trigger phrase
+      - name: streamer-two-ping-or-phrase
+        trigger_type: mention_or_phrase
+        from_users:
+          - streamer_two
+          - head_mod
+        phrases:
+          - "drop a hi"
+          - "raffle time"
+        match_mode: contains
+        reply_as_thread: true
+        cooldown_seconds: 45
+        replies:
+          - "Hi @{chatter}!"
+          - "Let's go!"
+
+# Optional rules that apply to every enabled live channel with use_global_rules: true
+global_rules:
+  - name: friend-mentions-me-anywhere
+    trigger_type: mention
+    from_users:
+      - best_friend_login
+    reply_as_thread: true
+    cooldown_seconds: 45
+    replies:
+      - "Hey @{chatter}!"
+      - "Yo @{chatter}!"

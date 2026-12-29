@@ -1,0 +1,14 @@
+services:
+  twitch-responder:
+    build: .
+    container_name: twitch-chat-responder
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - bot-data:/data
+    ports:
+      - "8080:8080"
+
+volumes:
+  bot-data:
