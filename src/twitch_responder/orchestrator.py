@@ -9,7 +9,8 @@ import time
 from collections import deque
 from typing import Any, Callable, Optional
 
-from .models import AppConfig, ChatMessage, MatchedReply, StreamInfo, TwitchUser
+from .models import AppConfig, ChatMessage, MatchedReply, NtfySettings, StreamInfo, TwitchUser
+from .ntfy import NtfyNotifier
 from .rules import RuleEngine
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,7 @@ class BotOrchestrator:
         eventsub: Any,
         bot_user: TwitchUser,
         *,
+        notifier: Optional[NtfyNotifier] = None,
         rule_engine: Optional[RuleEngine] = None,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
@@ -35,6 +37,7 @@ class BotOrchestrator:
         self._helix = helix
         self._eventsub = eventsub
         self._bot_user = bot_user
+        self._notifier = notifier
         self._rules = rule_engine or RuleEngine(
             config=config,
             bot_login=bot_user.login,
@@ -324,6 +327,9 @@ class BotOrchestrator:
             message.text,
         )
 
+        # Fire instant phone push notification via ntfy without waiting for reply delay.
+        self._dispatch_ntfy(matched, message.text)
+
         # Optional human-like delay before replying.
         delay_min = self._config.bot.reply_delay_min_seconds
         delay_max = self._config.bot.reply_delay_max_seconds
@@ -392,6 +398,49 @@ class BotOrchestrator:
                     f"Failed to send reply ({matched.rule_name}): {exc}",
                     channel=matched.channel_login,
                 )
+
+    def _dispatch_ntfy(self, matched: MatchedReply, trigger_text: str) -> None:
+        if self._notifier is None:
+            return
+        ntfy_cfg = self._config.bot.ntfy
+        if not ntfy_cfg.enabled or not matched.notify:
+            return
+        if self._config.bot.dry_run and not ntfy_cfg.notify_on_dry_run:
+            return
+
+        async def _send() -> None:
+            try:
+                sent = await self._notifier.notify_activation(
+                    ntfy_cfg,
+                    matched,
+                    trigger_text,
+                    dry_run=self._config.bot.dry_run,
+                )
+                if sent:
+                    self._record_event(
+                        "ntfy",
+                        f"Pinged phone via ntfy ({matched.rule_name})",
+                        channel=matched.channel_login,
+                    )
+            except Exception as exc:
+                logger.warning("Failed to send ntfy notification: %s", exc)
+                self._record_event(
+                    "warning",
+                    f"ntfy notification failed: {exc}",
+                    channel=matched.channel_login,
+                )
+
+        task = asyncio.create_task(_send(), name=f"ntfy-{matched.channel_login}")
+        self._pending_reply_tasks.add(task)
+        task.add_done_callback(self._pending_reply_tasks.discard)
+
+    async def send_test_ntfy(self, settings: Optional[NtfySettings] = None) -> None:
+        """Send a test ntfy push notification using supplied or active settings."""
+        if self._notifier is None:
+            raise RuntimeError("ntfy notifier is not configured.")
+        target = settings or self._config.bot.ntfy
+        await self._notifier.send_test(target, bot_login=self._bot_user.login)
+        self._record_event("ntfy", "Sent test push notification to phone.")
 
     async def run(self) -> None:
         """Main polling loop until stop() is called."""

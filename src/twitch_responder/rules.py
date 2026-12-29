@@ -89,6 +89,7 @@ class RuleEngine:
                 text=reply_text,
                 reply_parent_message_id=message.message_id if rule.reply_as_thread else None,
                 chatter_login=message.chatter_user_login,
+                notify=rule.notify,
             )
         return None
 
@@ -270,6 +271,7 @@ class RuleEngine:
                 text=reply_text,
                 reply_parent_message_id=message.message_id if rule.reply_as_thread else None,
                 chatter_login=message.chatter_user_login,
+                notify=rule.notify,
             )
 
         return None

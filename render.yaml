@@ -17,5 +17,9 @@ services:
         sync: false
       - key: CONFIG_JSON
         sync: false
+      - key: NTFY_TOPIC
+        sync: false
+      - key: NTFY_TOKEN
+        sync: false
       - key: LOG_LEVEL
         value: INFO

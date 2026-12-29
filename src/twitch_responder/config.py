@@ -8,7 +8,16 @@ import re
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-from .models import AppConfig, BotSettings, ChannelConfig, MatchMode, RuleConfig, TriggerType
+from .models import (
+    AppConfig,
+    BotSettings,
+    ChannelConfig,
+    MatchMode,
+    NtfyPriority,
+    NtfySettings,
+    RuleConfig,
+    TriggerType,
+)
 
 VALID_TRIGGER_TYPES: set[str] = {
     "mention",
@@ -17,6 +26,7 @@ VALID_TRIGGER_TYPES: set[str] = {
     "mention_and_phrase",
 }
 VALID_MATCH_MODES: set[str] = {"contains", "word", "exact", "regex"}
+VALID_NTFY_PRIORITIES: set[str] = {"min", "low", "default", "high", "urgent"}
 
 
 class ConfigError(ValueError):
@@ -140,6 +150,7 @@ def _parse_rule(raw: Any, path: str) -> RuleConfig:
 
     case_sensitive = bool(data.get("case_sensitive", False))
     reply_as_thread = bool(data.get("reply_as_thread", False))
+    notify = bool(data.get("notify", True))
     enabled = bool(data.get("enabled", True))
 
     return RuleConfig(
@@ -153,7 +164,43 @@ def _parse_rule(raw: Any, path: str) -> RuleConfig:
         reply_as_thread=reply_as_thread,
         cooldown_seconds=cooldown_seconds,
         per_user_cooldown_seconds=per_user_cd,
+        notify=notify,
         enabled=enabled,
+    )
+
+
+def _parse_ntfy(raw: Any, path: str = "bot.ntfy") -> NtfySettings:
+    if raw is None:
+        return NtfySettings()
+    data = _require_mapping(raw, path)
+    enabled = bool(data.get("enabled", False))
+    server_url = str(data.get("server_url", "https://ntfy.sh")).strip().rstrip("/") or "https://ntfy.sh"
+    if not (server_url.startswith("http://") or server_url.startswith("https://")):
+        raise ConfigError(f"`{path}.server_url` must start with http:// or https://.")
+
+    topic = str(data.get("topic", "")).strip().lstrip("/")
+    if enabled and not topic and not os.getenv("NTFY_TOPIC", "").strip():
+        raise ConfigError(
+            f"`{path}.topic` is required when ntfy notifications are enabled (or set NTFY_TOPIC env var)."
+        )
+
+    token = str(data.get("token", "")).strip()
+    priority = str(data.get("priority", "high")).strip().lower()
+    if priority not in VALID_NTFY_PRIORITIES:
+        raise ConfigError(
+            f"`{path}.priority` must be one of {sorted(VALID_NTFY_PRIORITIES)}, got {priority!r}."
+        )
+    tags = str(data.get("tags", "bell,twitch")).strip()
+    notify_on_dry_run = bool(data.get("notify_on_dry_run", True))
+
+    return NtfySettings(
+        enabled=enabled,
+        server_url=server_url,
+        topic=topic,
+        token=token,
+        priority=priority,  # type: ignore[arg-type]
+        tags=tags,
+        notify_on_dry_run=notify_on_dry_run,
     )
 
 
@@ -196,6 +243,8 @@ def parse_config_dict(raw: Any, *, allow_empty_channels: bool = False) -> AppCon
     if not (0 <= health_port_raw <= 65535):
         raise ConfigError("`bot.health_port` must be between 0 and 65535.")
 
+    ntfy_settings = _parse_ntfy(bot_raw.get("ntfy"), "bot.ntfy")
+
     bot_settings = BotSettings(
         username=username,
         poll_interval_seconds=poll_interval,
@@ -205,6 +254,7 @@ def parse_config_dict(raw: Any, *, allow_empty_channels: bool = False) -> AppCon
         global_rate_limit_seconds=global_rate,
         dry_run=dry_run,
         health_port=health_port_raw,
+        ntfy=ntfy_settings,
     )
 
     global_rules_raw = root.get("global_rules", [])
@@ -288,6 +338,7 @@ def _serialize_rule(rule: RuleConfig) -> dict[str, Any]:
         "reply_as_thread": rule.reply_as_thread,
         "cooldown_seconds": rule.cooldown_seconds,
         "per_user_cooldown_seconds": rule.per_user_cooldown_seconds,
+        "notify": rule.notify,
         "replies": list(rule.replies),
     }
     return data
@@ -305,6 +356,15 @@ def serialize_config(config: AppConfig) -> dict[str, Any]:
             "global_rate_limit_seconds": config.bot.global_rate_limit_seconds,
             "dry_run": config.bot.dry_run,
             "health_port": config.bot.health_port,
+            "ntfy": {
+                "enabled": config.bot.ntfy.enabled,
+                "server_url": config.bot.ntfy.server_url,
+                "topic": config.bot.ntfy.topic,
+                "token": config.bot.ntfy.token,
+                "priority": config.bot.ntfy.priority,
+                "tags": config.bot.ntfy.tags,
+                "notify_on_dry_run": config.bot.ntfy.notify_on_dry_run,
+            },
         },
         "channels": [
             {

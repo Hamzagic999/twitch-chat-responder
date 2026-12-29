@@ -469,6 +469,7 @@
     }
     .tag.live { background: var(--live-soft); color: #ff7a87; }
     .tag.reply { background: var(--ok-soft); color: #6ee7b7; }
+    .tag.ntfy { background: var(--accent-soft); color: #d8b4fe; }
     .tag.dry_run { background: var(--warn-soft); color: #fcd34d; }
     .tag.error, .tag.warning { background: rgba(239,68,68,0.18); color: #fca5a5; }
     .tag.config, .tag.info, .tag.offline { background: var(--surface-2); color: var(--muted); }
@@ -827,6 +828,7 @@
         reply_as_thread: true,
         cooldown_seconds: 60,
         per_user_cooldown_seconds: 0,
+        notify: true,
         replies: ["Hey @{chatter}!"],
       };
     }
@@ -919,10 +921,16 @@
             </div>
 
             <div class="grid-3" style="align-items:center;">
-              <label class="checkbox-row">
-                <input type="checkbox" data-field="reply_as_thread" ${rule.reply_as_thread ? "checked" : ""} />
-                <span>Reply directly to message (thread)</span>
-              </label>
+              <div style="display:flex;flex-direction:column;gap:8px;">
+                <label class="checkbox-row">
+                  <input type="checkbox" data-field="reply_as_thread" ${rule.reply_as_thread ? "checked" : ""} />
+                  <span>Reply directly to message (thread)</span>
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" data-field="notify" ${rule.notify !== false ? "checked" : ""} />
+                  <span>Ping phone via ntfy</span>
+                </label>
+              </div>
               <div>
                 <label class="field-label">Rule cooldown (sec)</label>
                 <input type="number" min="0" step="1" data-field="cooldown_seconds" value="${rule.cooldown_seconds ?? ""}" placeholder="Default (${state.config.bot.default_cooldown_seconds}s)" />
@@ -943,6 +951,10 @@
 
       if (sel.type === "settings") {
         const b = state.config.bot;
+        if (!b.ntfy) {
+          b.ntfy = { enabled: false, server_url: "https://ntfy.sh", topic: "", token: "", priority: "high", tags: "bell,twitch", notify_on_dry_run: true };
+        }
+        const n = b.ntfy;
         panel.innerHTML = `
           <div class="panel-title"><span>Bot Settings</span></div>
           <div class="field">
@@ -973,6 +985,48 @@
               <input id="setGlobalRate" type="number" min="0" step="0.1" value="${b.global_rate_limit_seconds}" />
             </div>
           </div>
+
+          <div class="divider"></div>
+          <div class="panel-title"><span>Phone Notifications (ntfy)</span></div>
+          <div class="field">
+            <label class="checkbox-row">
+              <input id="setNtfyEnabled" type="checkbox" ${n.enabled ? "checked" : ""} />
+              <span><strong>Instantly ping my phone via ntfy</strong> whenever a rule activates</span>
+            </label>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label class="field-label">ntfy Topic Name</label>
+              <input id="setNtfyTopic" type="text" value="${esc(n.topic)}" placeholder="e.g. my-secret-twitch-alerts-9482" />
+              <div class="hint">Install the free <strong>ntfy</strong> app (iOS/Android) and subscribe to this unique topic name (or set <code>NTFY_TOPIC</code> in Render).</div>
+            </div>
+            <div class="field">
+              <label class="field-label">Priority</label>
+              <select id="setNtfyPriority">
+                <option value="urgent" ${n.priority === "urgent" ? "selected" : ""}>Urgent (max sound &amp; vibration)</option>
+                <option value="high" ${n.priority === "high" ? "selected" : ""}>High (default — loud ping)</option>
+                <option value="default" ${n.priority === "default" ? "selected" : ""}>Default</option>
+                <option value="low" ${n.priority === "low" ? "selected" : ""}>Low</option>
+                <option value="min" ${n.priority === "min" ? "selected" : ""}>Min (silent)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label">ntfy Server URL</label>
+              <input id="setNtfyServer" type="text" value="${esc(n.server_url || "https://ntfy.sh")}" placeholder="https://ntfy.sh" />
+            </div>
+            <div class="field">
+              <label class="field-label">Access Token (optional — for private topics)</label>
+              <input id="setNtfyToken" type="password" value="${esc(n.token || "")}" placeholder="Leave blank or set NTFY_TOKEN env var" />
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px;">
+            <label class="checkbox-row">
+              <input id="setNtfyDryRun" type="checkbox" ${n.notify_on_dry_run !== false ? "checked" : ""} />
+              <span>Also ping during Dry Run Mode</span>
+            </label>
+            <button id="testNtfyBtn" type="button" class="btn btn-primary btn-sm">Send Test Notification</button>
+          </div>
+
           <div class="divider"></div>
           <div class="field">
             <label class="field-label">Backup / Render Free Tier Persistence</label>
@@ -1110,6 +1164,23 @@
         return;
       }
 
+      if (e.target.id === "testNtfyBtn") {
+        const btn = e.target;
+        btn.disabled = true;
+        btn.textContent = "Sending...";
+        api("/api/ntfy/test", {
+          method: "POST",
+          body: JSON.stringify({ ntfy: state.config.bot.ntfy }),
+        })
+          .then(() => showToast("Test notification sent! Check your phone.", "ok"))
+          .catch((err) => showToast(err.message, "err"))
+          .finally(() => {
+            btn.disabled = false;
+            btn.textContent = "Send Test Notification";
+          });
+        return;
+      }
+
       if (e.target.id === "copyConfigJsonBtn") {
         const jsonStr = JSON.stringify(state.config);
         navigator.clipboard.writeText(jsonStr).then(
@@ -1202,12 +1273,21 @@
       const t = e.target;
       if (state.selected.type === "settings") {
         const b = state.config.bot;
+        if (!b.ntfy) {
+          b.ntfy = { enabled: false, server_url: "https://ntfy.sh", topic: "", token: "", priority: "high", tags: "bell,twitch", notify_on_dry_run: true };
+        }
         if (t.id === "setDryRun") b.dry_run = t.checked;
         if (t.id === "setPollInterval") b.poll_interval_seconds = Number(t.value) || 30;
         if (t.id === "setDefaultCooldown") b.default_cooldown_seconds = Number(t.value) || 0;
         if (t.id === "setDelayMin") b.reply_delay_min_seconds = Number(t.value) || 0;
         if (t.id === "setDelayMax") b.reply_delay_max_seconds = Number(t.value) || 0;
         if (t.id === "setGlobalRate") b.global_rate_limit_seconds = Number(t.value) || 0;
+        if (t.id === "setNtfyEnabled") b.ntfy.enabled = t.checked;
+        if (t.id === "setNtfyTopic") b.ntfy.topic = t.value.trim();
+        if (t.id === "setNtfyPriority") b.ntfy.priority = t.value;
+        if (t.id === "setNtfyServer") b.ntfy.server_url = t.value.trim() || "https://ntfy.sh";
+        if (t.id === "setNtfyToken") b.ntfy.token = t.value.trim();
+        if (t.id === "setNtfyDryRun") b.ntfy.notify_on_dry_run = t.checked;
         setDirty(true);
         return;
       }
@@ -1252,6 +1332,8 @@
         rule.replies = t.value.split("\n").map((s) => s.trim()).filter(Boolean);
       } else if (f === "reply_as_thread") {
         rule.reply_as_thread = t.checked;
+      } else if (f === "notify") {
+        rule.notify = t.checked;
       } else if (f === "cooldown_seconds") {
         rule.cooldown_seconds = t.value === "" ? null : Number(t.value);
       } else if (f === "per_user_cooldown_seconds") {

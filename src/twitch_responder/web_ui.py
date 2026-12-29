@@ -11,8 +11,9 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from .config import ConfigError, parse_config_dict, save_config, serialize_config
+from .config import ConfigError, _parse_ntfy, parse_config_dict, save_config, serialize_config
 from .models import AppConfig, ChatMessage
+from .ntfy import NtfyError
 from .rules import RuleEngine
 
 logger = logging.getLogger(__name__)
@@ -168,7 +169,20 @@ class WebUIController:
             "channel": matched.channel_login,
             "reply": matched.text,
             "reply_as_thread": bool(matched.reply_parent_message_id),
+            "notify": matched.notify,
         }
+
+    async def test_ntfy_payload(self, body: Any) -> dict[str, Any]:
+        raw_ntfy = body.get("ntfy", body) if isinstance(body, dict) else None
+        if raw_ntfy is not None:
+            draft = dict(raw_ntfy) if isinstance(raw_ntfy, dict) else raw_ntfy
+            if isinstance(draft, dict):
+                draft["enabled"] = True
+            ntfy_settings = _parse_ntfy(draft, "bot.ntfy")
+        else:
+            ntfy_settings = self.orchestrator.config.bot.ntfy
+        await self.orchestrator.send_test_ntfy(ntfy_settings)
+        return {"ok": True}
 
 
 class WebUIServer:
@@ -310,6 +324,22 @@ class WebUIServer:
             except Exception as exc:
                 return web.json_response({"error": str(exc)}, status=500)
 
+        async def handle_test_ntfy(request: Any) -> Any:
+            denied = _require_auth(request)
+            if denied:
+                return denied
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            try:
+                result = await self._controller.test_ntfy_payload(body)
+                return web.json_response(result)
+            except (ConfigError, NtfyError) as exc:
+                return web.json_response({"error": str(exc)}, status=400)
+            except Exception as exc:
+                return web.json_response({"error": f"Failed to send ntfy test: {exc}"}, status=500)
+
         app = web.Application()
         app.router.add_get("/health", handle_health)
         app.router.add_get("/", handle_index)
@@ -321,6 +351,7 @@ class WebUIServer:
         app.router.add_put("/api/config", handle_put_config)
         app.router.add_post("/api/test-rule", handle_test_rule)
         app.router.add_post("/api/poll", handle_poll_now)
+        app.router.add_post("/api/ntfy/test", handle_test_ntfy)
 
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()

@@ -7,6 +7,20 @@ from typing import Literal, Optional
 
 TriggerType = Literal["mention", "phrase", "mention_or_phrase", "mention_and_phrase"]
 MatchMode = Literal["contains", "word", "exact", "regex"]
+NtfyPriority = Literal["min", "low", "default", "high", "urgent"]
+
+
+@dataclass(frozen=True)
+class NtfySettings:
+    """Configuration for instant phone push notifications via ntfy."""
+
+    enabled: bool = False
+    server_url: str = "https://ntfy.sh"
+    topic: str = ""
+    token: str = ""
+    priority: NtfyPriority = "high"
+    tags: str = "bell,twitch"
+    notify_on_dry_run: bool = True
 
 
 @dataclass(frozen=True)
@@ -23,6 +37,7 @@ class RuleConfig:
     reply_as_thread: bool = False
     cooldown_seconds: Optional[float] = None
     per_user_cooldown_seconds: float = 0.0
+    notify: bool = True
     enabled: bool = True
 
     @property
@@ -52,6 +67,7 @@ class BotSettings:
     global_rate_limit_seconds: float = 1.5
     dry_run: bool = False
     health_port: int = 8080
+    ntfy: NtfySettings = field(default_factory=NtfySettings)
 
 
 @dataclass(frozen=True)
@@ -131,3 +147,4 @@ class MatchedReply:
     text: str
     reply_parent_message_id: Optional[str] = None
     chatter_login: str = ""
+    notify: bool = True
