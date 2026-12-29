@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Optional
 
 from .auth import AuthError, TokenManager
-from .config import ConfigError, load_config, resolve_config_path
+from .config import ConfigError, load_config, resolve_config_path, save_config
 from .eventsub import EventSubClient
+from .gist_store import GistConfigStore
 from .models import AppConfig, TwitchUser
 from .ntfy import NtfyNotifier
 from .orchestrator import BotOrchestrator
@@ -64,7 +65,7 @@ def _apply_env_overrides(config: AppConfig, dry_run_flag: bool) -> AppConfig:
     return replace(config, bot=bot)
 
 
-async def _run_bot(config: AppConfig, config_path: Path) -> None:
+async def _run_bot(config: AppConfig, config_path: Path, *, dry_run_flag: bool = False) -> None:
     import aiohttp
 
     client_id = os.getenv("TWITCH_CLIENT_ID", "")
@@ -85,6 +86,19 @@ async def _run_bot(config: AppConfig, config_path: Path) -> None:
     timeout = aiohttp.ClientTimeout(total=30)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         token_manager.attach_session(session)
+
+        gist_store = GistConfigStore.from_env(session=session)
+        if gist_store is not None:
+            try:
+                cloud_cfg = await gist_store.load()
+                if cloud_cfg is not None:
+                    config = _apply_env_overrides(cloud_cfg, dry_run_flag=dry_run_flag)
+                    try:
+                        save_config(config, config_path)
+                    except Exception:
+                        pass
+            except Exception as exc:
+                logger.error("Failed to load config from GitHub Gist on startup: %s", exc)
 
         validation = await token_manager.validate()
         bot_login = config.bot.username or validation.login
@@ -140,6 +154,7 @@ async def _run_bot(config: AppConfig, config_path: Path) -> None:
             orchestrator=orchestrator,
             config_path=config_path,
             ui_password=ui_password,
+            gist_store=gist_store,
         )
         await web_server.start()
 
@@ -241,7 +256,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     try:
-        asyncio.run(_run_bot(config, config_path=config_path))
+        asyncio.run(_run_bot(config, config_path=config_path, dry_run_flag=args.dry_run))
     except AuthError as exc:
         logger.error("Authentication error: %s", exc)
         return 1

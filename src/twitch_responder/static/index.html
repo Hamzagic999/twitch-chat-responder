@@ -523,6 +523,7 @@
         <span id="botUserBadge" class="pill accent">@...</span>
       </div>
       <div class="topbar-right">
+        <span id="cloudSyncBadge" class="pill hidden"></span>
         <span id="dryRunBadge" class="pill warn hidden">Dry Run</span>
         <span id="wsBadge" class="pill">Standby</span>
         <span id="unsavedBadge" class="pill warn hidden">Unsaved changes</span>
@@ -730,6 +731,15 @@
       if (!s) return;
       $("botUserBadge").textContent = `@${s.bot_user}`;
       $("dryRunBadge").classList.toggle("hidden", !s.dry_run);
+
+      const syncBadge = $("cloudSyncBadge");
+      if (s.cloud_sync && s.cloud_sync.enabled) {
+        syncBadge.className = "pill ok";
+        syncBadge.textContent = "Cloud Save: Active";
+      } else {
+        syncBadge.className = "pill warn";
+        syncBadge.textContent = "Cloud Save: Off";
+      }
 
       const wsBadge = $("wsBadge");
       if (s.live_channels.length > 0 && s.websocket_connected) {
@@ -1376,8 +1386,12 @@
         setDirty(false);
         await refreshStatus();
         renderEditor();
-        if (res.missing_channels && res.missing_channels.length) {
+        if (res.cloud_error) {
+          showToast(`Applied locally, but GitHub Gist sync failed: ${res.cloud_error}`, "err");
+        } else if (res.missing_channels && res.missing_channels.length) {
           showToast(`Saved, but Twitch user(s) not found: ${res.missing_channels.join(", ")}`, "err");
+        } else if (res.cloud_synced) {
+          showToast("Saved, applied live & synced to GitHub Gist!", "ok");
         } else {
           showToast("Saved & applied live!", "ok");
         }

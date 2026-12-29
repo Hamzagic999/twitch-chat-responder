@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .config import ConfigError, _parse_ntfy, _parse_telegram, parse_config_dict, save_config, serialize_config
+from .gist_store import GistConfigStore, GistStoreError
 from .models import AppConfig, ChatMessage
 from .ntfy import NtfyError
 from .rules import RuleEngine
@@ -82,10 +83,12 @@ class WebUIController:
         orchestrator: Any,
         config_path: Path,
         auth: UIAuth,
+        gist_store: Optional[GistConfigStore] = None,
     ) -> None:
         self.orchestrator = orchestrator
         self.config_path = config_path
         self.auth = auth
+        self.gist_store = gist_store
 
     def get_public_health(self) -> dict[str, Any]:
         status = self.orchestrator.get_status()
@@ -101,12 +104,18 @@ class WebUIController:
         status = self.orchestrator.get_status()
         status["config_path"] = str(self.config_path)
         status["auth_required"] = self.auth.enabled
+        status["cloud_sync"] = {
+            "enabled": self.gist_store is not None and self.gist_store.enabled,
+            "provider": "github_gist" if self.gist_store is not None else None,
+            "gist_id": self.gist_store.gist_id if self.gist_store is not None else "",
+        }
         return status
 
     def get_config_payload(self) -> dict[str, Any]:
         return {
             "config": serialize_config(self.orchestrator.config),
             "config_path": str(self.config_path),
+            "cloud_sync_enabled": self.gist_store is not None and self.gist_store.enabled,
         }
 
     async def update_config_payload(self, body: Any) -> dict[str, Any]:
@@ -120,12 +129,25 @@ class WebUIController:
 
         new_config: AppConfig = parse_config_dict(raw_cfg, allow_empty_channels=True)
         save_config(new_config, self.config_path)
+
+        cloud_synced = False
+        cloud_error = ""
+        if self.gist_store is not None and self.gist_store.enabled:
+            try:
+                await self.gist_store.save(new_config)
+                cloud_synced = True
+            except GistStoreError as exc:
+                logger.error("GitHub Gist sync failed: %s", exc)
+                cloud_error = str(exc)
+
         missing = await self.orchestrator.update_config(new_config)
         return {
             "ok": True,
             "config": serialize_config(self.orchestrator.config),
             "missing_channels": missing,
             "saved_to": str(self.config_path),
+            "cloud_synced": cloud_synced,
+            "cloud_error": cloud_error,
         }
 
     def test_rule_payload(self, body: Any) -> dict[str, Any]:
@@ -214,6 +236,7 @@ class WebUIServer:
         orchestrator: Any,
         config_path: Path,
         ui_password: str = "",
+        gist_store: Optional[GistConfigStore] = None,
     ) -> None:
         self._port = port
         self._auth = UIAuth(password=ui_password)
@@ -221,6 +244,7 @@ class WebUIServer:
             orchestrator=orchestrator,
             config_path=config_path,
             auth=self._auth,
+            gist_store=gist_store,
         )
         self._runner: Any = None
         self._index_html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
